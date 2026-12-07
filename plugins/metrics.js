@@ -72,6 +72,5 @@ function getRequestCountsMetric (metrics, serviceLabel) {
   return requestCounts
 }
 
-
 export default metrics
 export { getRequestCountsMetric }
