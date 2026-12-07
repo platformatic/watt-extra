@@ -1,5 +1,7 @@
 import { EventEmitter } from 'node:events'
 
+const REQUESTS_METRIC = 'http_request_all_duration_seconds'
+
 // Reads the runtime metrics once per interval for all the listeners:
 // app.metrics 'metrics' ({ metrics, workers, timestamp }).
 // They are shared by all the listeners: do not modify them.
@@ -48,4 +50,28 @@ async function metrics (app, _opts) {
   }
 }
 
+// The request counts of the HTTP metrics, one per worker: since the worker started, or since the previous
+// read when the metrics are reset on read
+function getRequestCountsMetric (metrics, serviceLabel) {
+  const requestCounts = []
+  for (const { name, values } of metrics) {
+    if (name !== REQUESTS_METRIC || values.length === 0) continue
+
+    // The runtime adds one entry per worker: all its values have the same service and worker
+    const { [serviceLabel]: serviceId, workerId } = values[0].labels
+    if (serviceId === undefined || workerId === undefined) continue
+
+    let requests = 0
+    for (const { metricName, value } of values) {
+      if (metricName === `${REQUESTS_METRIC}_count`) {
+        requests += value
+      }
+    }
+    requestCounts.push({ serviceId, workerId, requests })
+  }
+  return requestCounts
+}
+
+
 export default metrics
+export { getRequestCountsMetric }

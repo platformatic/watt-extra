@@ -7,7 +7,8 @@ import { setTimeout as sleep } from 'node:timers/promises'
 import { request } from 'undici'
 import { setUpEnvironment, startICC } from './helper.js'
 import { start } from '../index.js'
-import { RequestsCollector } from '../lib/requests-collector.js'
+import { getRequestCountsMetric } from '../plugins/metrics.js'
+import { getRequestsDelta } from '../plugins/health-signals.js'
 
 const __dirname = dirname(fileURLToPath(import.meta.url))
 const COLLECTION_INTERVAL = 500
@@ -34,6 +35,16 @@ async function startApp (t, processRequestCounts) {
     await icc.close()
   })
   return app
+}
+
+function getMainRequests (workerRequests) {
+  let mainRequests = 0
+  for (const { serviceId, requests } of workerRequests) {
+    if (serviceId === 'main') {
+      mainRequests += requests
+    }
+  }
+  return mainRequests
 }
 
 async function sendRequests (count) {
@@ -67,7 +78,7 @@ test('should send the requests of each service in back-to-back intervals', async
 
   let mainRequests = 0
   for (const { requests } of requestCounts) {
-    mainRequests += requests.main ?? 0
+    mainRequests += getMainRequests(requests)
   }
   assert.strictEqual(mainRequests, 5)
 })
@@ -95,7 +106,7 @@ test('should not send again the requests of a failed send', async (t) => {
   }
   let mainRequests = 0
   for (const { requests } of requestCounts.slice(failedCount)) {
-    mainRequests += requests.main ?? 0
+    mainRequests += getMainRequests(requests)
   }
   assert.strictEqual(mainRequests, 3)
 })
@@ -121,7 +132,7 @@ test('should warn once when the scaler does not support request counts, and keep
 
 test('should count the requests of workers that come, go, do not answer and reuse ids', () => {
   const metricName = 'http_request_all_duration_seconds'
-  const requestsCollector = new RequestsCollector(false)
+  let previousRequestCountByThread = new Map()
 
   // The threads running, the cumulative counts each worker answered with (one per status code), the
   // expected requests
@@ -129,10 +140,10 @@ test('should count the requests of workers that come, go, do not answer and reus
     { threads: { 0: 10, 1: 11 }, counts: { 0: [3, 1], 1: [10, 0] }, requests: 14 },
     // Worker 1 does not answer, worker 2 starts
     { threads: { 0: 10, 1: 11, 2: 12 }, counts: { 0: [5, 1], 2: [7, 0] }, requests: 9 },
-    // Worker 1 answers again, worker 0 stops, worker 3 starts during the read
-    { threads: { 1: 11, 2: 12 }, counts: { 1: [13, 0], 2: [7, 0], 3: [2, 0] }, requests: 5 },
+    // Worker 1 answers again, worker 0 stops, worker 3 starts during the read and is counted at the next one
+    { threads: { 1: 11, 2: 12 }, counts: { 1: [13, 0], 2: [7, 0], 3: [2, 0] }, requests: 3 },
     // The ids 1 and 2 are reused: worker 1 is already over the count of the previous one
-    { threads: { 1: 21, 2: 22, 3: 13 }, counts: { 1: [20, 0], 2: [1, 0], 3: [6, 0] }, requests: 25 },
+    { threads: { 1: 21, 2: 22, 3: 13 }, counts: { 1: [20, 0], 2: [1, 0], 3: [6, 0] }, requests: 27 },
     { threads: { 1: 31 }, counts: { 1: [25, 0] }, requests: 25 }
   ]
   for (const { threads, counts, requests } of reads) {
@@ -149,14 +160,17 @@ test('should count the requests of workers that come, go, do not answer and reus
       metrics.push({ name: metricName, values })
     }
 
-    assert.deepStrictEqual(requestsCollector.collect(metrics, workers, 'app'), { main: requests })
+    const requestCounts = getRequestCountsMetric(metrics, 'app')
+    const { workerRequests, requestCountByThread } = getRequestsDelta(requestCounts, workers, previousRequestCountByThread)
+    previousRequestCountByThread = requestCountByThread
+    assert.strictEqual(getMainRequests(workerRequests), requests)
   }
 })
 
 test('should count every request while a real application scales and restarts', async (t) => {
   let mainRequests = 0
   const app = await startApp(t, (req) => {
-    mainRequests += req.body.requests.main ?? 0
+    mainRequests += getMainRequests(req.body.requests)
     return { success: true }
   })
   const { runtime } = app.watt

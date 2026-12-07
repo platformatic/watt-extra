@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { request } from 'undici'
 import semver from 'semver'
 import { parseMemorySize } from '@platformatic/foundation'
-import { RequestsCollector } from '../lib/requests-collector.js'
+import { getRequestCountsMetric } from './metrics.js'
 
 // Every worker reports its ELU and its heap. An application, or its capability, can send signals of its own with the
 // health signals of Watt: a type, a number, and optionally the threshold above which it needs more instances. They are
@@ -41,6 +41,34 @@ class HealthSignalsCache {
   }
 }
 
+// The requests of each worker since the previous read, from counts that grow since the worker started.
+// The previous counts are by thread: a restarted worker, even with the same id, counts from zero.
+// Returns the counts to pass to the next read.
+function getRequestsDelta (requestCounts, workers, previousRequestCountByThread) {
+  // A worker that did not answer this read keeps its previous count
+  const requestCountByThread = new Map()
+  for (const { thread } of Object.values(workers)) {
+    const previousRequestCount = previousRequestCountByThread.get(thread)
+    if (previousRequestCount !== undefined) {
+      requestCountByThread.set(thread, previousRequestCount)
+    }
+  }
+
+  const workerRequests = []
+  for (const { serviceId, workerId, requests } of requestCounts) {
+    // A worker that started during the read is counted at the next one
+    const worker = workers[`${serviceId}:${workerId}`]
+    if (!worker) continue
+
+    const previousRequestCount = requestCountByThread.get(worker.thread) ?? 0
+    requestCountByThread.set(worker.thread, requests)
+
+    workerRequests.push({ serviceId, workerId, requests: requests - previousRequestCount })
+  }
+
+  return { workerRequests, requestCountByThread }
+}
+
 async function healthSignals (app, _opts) {
   app.getRuntimeId = () => {
     if (!app.runtimeId) {
@@ -58,7 +86,7 @@ async function healthSignals (app, _opts) {
   let healthMetricsListener = null
   let requestCountsListener = null
 
-  let requestsCollector = null
+  let previousRequestCountByThread = new Map()
   let requestCountsFrom = null
   let isRequestCountsUnsupported = false
 
@@ -219,12 +247,9 @@ async function healthSignals (app, _opts) {
 
     // Before v4 the HTTP metrics reset on every read by default: each read is then the requests since
     // the previous one. Other readers (e.g. Prometheus) take requests away from both.
-    if (requestsCollector === null) {
-      const resetHttpMetrics = runtime.getRuntimeConfig(true).metrics?.resetHttpMetrics
-      const isResetDisabled = resetHttpMetrics === false || resetHttpMetrics === 'false'
-      const isHttpMetricsReset = semver.major(runtimeVersion) < 4 && !isResetDisabled
-      requestsCollector = new RequestsCollector(isHttpMetricsReset)
-    }
+    const resetHttpMetrics = runtime.getRuntimeConfig(true).metrics?.resetHttpMetrics
+    const isResetDisabled = resetHttpMetrics === false || resetHttpMetrics === 'false'
+    const isHttpMetricsReset = semver.major(runtimeVersion) < 4 && !isResetDisabled
 
     if (requestCountsListener) {
       app.metrics.off('metrics', requestCountsListener)
@@ -232,7 +257,12 @@ async function healthSignals (app, _opts) {
     requestCountsListener = async ({ metrics, workers, timestamp }) => {
       // ICC can change the label at runtime (updateMetricsConfig)
       const serviceLabel = runtime.getRuntimeConfig(true).metrics?.applicationLabel ?? 'serviceId'
-      const requestCounts = requestsCollector.collect(metrics, workers, serviceLabel)
+      let requestCounts = getRequestCountsMetric(metrics, serviceLabel)
+      if (!isHttpMetricsReset) {
+        const requestsDelta = getRequestsDelta(requestCounts, workers, previousRequestCountByThread)
+        requestCounts = requestsDelta.workerRequests
+        previousRequestCountByThread = requestsDelta.requestCountByThread
+      }
 
       // The first read is only where the next one starts from: its requests are of an unknown time
       const from = requestCountsFrom
@@ -269,7 +299,7 @@ async function healthSignals (app, _opts) {
     }
   }
 
-  // Sends the requests per service received in [from, to]. They are not sent again on a failure: the scaler
+  // Sends the requests each worker received in [from, to]: [{ serviceId, workerId, requests }]. They are not sent again on a failure: the scaler
   // shows the latest ones.
   async function sendRequestCounts (from, to, requests) {
     const scalerUrl = app.instanceConfig?.iccServices?.scaler?.url
@@ -406,3 +436,4 @@ async function healthSignals (app, _opts) {
 }
 
 export default healthSignals
+export { getRequestsDelta }
