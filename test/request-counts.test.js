@@ -17,6 +17,7 @@ async function startApp (t, processRequestCounts) {
     applicationId: randomUUID(),
     applicationName: 'test-app',
     scaler: { version: 'v2' },
+    processSignals: () => ({ alerts: [] }),
     processRequestCounts
   })
 
