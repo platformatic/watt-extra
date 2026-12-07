@@ -245,33 +245,40 @@ async function healthSignals (app, _opts) {
     }
     runtime.on('application:worker:health:metrics', healthMetricsListener)
 
-    // Before v4 the HTTP metrics reset on every read by default: each read is then the requests since
-    // the previous one. Other readers (e.g. Prometheus) take requests away from both.
+    if (requestCountsListener) {
+      app.metrics.off('metrics', requestCountsListener)
+      requestCountsListener = null
+    }
+
+    // Before v4 the HTTP metrics reset on every read by default: reading them takes the requests away from
+    // Prometheus, and so from the charts of ICC. They are only read when they are not reset.
     const resetHttpMetrics = runtime.getRuntimeConfig(true).metrics?.resetHttpMetrics
     const isResetDisabled = resetHttpMetrics === false || resetHttpMetrics === 'false'
     const isHttpMetricsReset = semver.major(runtimeVersion) < 4 && !isResetDisabled
 
-    if (requestCountsListener) {
-      app.metrics.off('metrics', requestCountsListener)
-    }
-    requestCountsListener = async ({ metrics, workers, timestamp }) => {
-      // ICC can change the label at runtime (updateMetricsConfig)
-      const serviceLabel = runtime.getRuntimeConfig(true).metrics?.applicationLabel ?? 'serviceId'
-      let requestCounts = getRequestCountsMetric(metrics, serviceLabel)
-      if (!isHttpMetricsReset) {
+    if (isHttpMetricsReset) {
+      app.log.warn(
+        'The requests per second are not sent to ICC: the HTTP metrics are reset on every read, so reading them ' +
+        'would take the requests away from Prometheus. To send them, set metrics.resetHttpMetrics to false ' +
+        '(Watt 3.77 or later) or upgrade to Watt 4.'
+      )
+    } else {
+      requestCountsListener = async ({ metrics, workers, timestamp }) => {
+        // ICC can change the label at runtime (updateMetricsConfig)
+        const serviceLabel = runtime.getRuntimeConfig(true).metrics?.applicationLabel ?? 'serviceId'
+        const requestCounts = getRequestCountsMetric(metrics, serviceLabel)
         const requestsDelta = getRequestsDelta(requestCounts, workers, previousRequestCountByThread)
-        requestCounts = requestsDelta.workerRequests
         previousRequestCountByThread = requestsDelta.requestCountByThread
-      }
 
-      // The first read is only where the next one starts from: its requests are of an unknown time
-      const from = requestCountsFrom
-      requestCountsFrom = timestamp
-      if (from !== null) {
-        await sendRequestCounts(from, timestamp, requestCounts)
+        // The first read is only where the next one starts from: its requests are of an unknown time
+        const from = requestCountsFrom
+        requestCountsFrom = timestamp
+        if (from !== null) {
+          await sendRequestCounts(from, timestamp, requestsDelta.workerRequests)
+        }
       }
+      app.metrics.on('metrics', requestCountsListener)
     }
-    app.metrics.on('metrics', requestCountsListener)
 
     await sendReadyStatus()
   }

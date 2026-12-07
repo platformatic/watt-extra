@@ -108,6 +108,7 @@ test('should keep the metrics options of the application but for those which ICC
   const applicationId = randomUUID()
 
   const icc = await startICC(t, { applicationId, applicationName, port: 3001 })
+  t.after(() => icc.close())
 
   setUpEnvironment({
     PLT_APP_NAME: applicationName,
@@ -118,14 +119,9 @@ test('should keep the metrics options of the application but for those which ICC
   })
 
   const app = await start()
-
-  t.after(async () => {
-    await app.close()
-    await icc.close()
-  })
+  t.after(() => app.close())
 
   const { metrics } = app.watt.runtime.getRuntimeConfig(true)
-  assert.strictEqual(metrics.resetHttpMetrics, false)
   assert.strictEqual(metrics.timeout, 5000)
   // The application's own label is replaced by the one ICC queries
   assert.strictEqual(metrics.applicationLabel, 'serviceId')

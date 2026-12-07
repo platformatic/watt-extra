@@ -21,7 +21,6 @@
       "maxWorkers": 1
     },
     "metrics": {
-      "resetHttpMetrics": false,
       "timeout": 5000,
       "applicationLabel": "app"
     }
