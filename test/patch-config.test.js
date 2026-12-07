@@ -103,6 +103,34 @@ test('should spawn a service app settings labels for metrics', async (t) => {
   assert.deepStrictEqual(metrics, expectedMetrics)
 })
 
+test('should keep the metrics options of the application but for those which ICC needs', async (t) => {
+  const applicationName = 'test-application'
+  const applicationId = randomUUID()
+
+  const icc = await startICC(t, { applicationId, applicationName, port: 3001 })
+
+  setUpEnvironment({
+    PLT_APP_NAME: applicationName,
+    PLT_APP_DIR: join(__dirname, 'fixtures', 'service-metrics-options'),
+    PLT_ICC_URL: icc.iccUrl,
+    PLT_APP_PORT: 3043,
+    PLT_METRICS_PORT: 9092
+  })
+
+  const app = await start()
+
+  t.after(async () => {
+    await app.close()
+    await icc.close()
+  })
+
+  const { metrics } = app.watt.runtime.getRuntimeConfig(true)
+  assert.strictEqual(metrics.resetHttpMetrics, false)
+  assert.strictEqual(metrics.timeout, 5000)
+  // The application's own label is replaced by the one ICC queries
+  assert.strictEqual(metrics.applicationLabel, 'serviceId')
+})
+
 test('should remove server https configs', async (t) => {
   const appName = 'test-app'
   const applicationId = randomUUID()
