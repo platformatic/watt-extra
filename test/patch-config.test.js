@@ -83,6 +83,8 @@ test('should spawn a service app settings labels for metrics', async (t) => {
   assert.deepStrictEqual(telemetry, expectedTelemetry)
 
   const expectedMetrics = {
+    // The option of the application is kept
+    resetHttpMetrics: false,
     server: 'hide',
     defaultMetrics: {
       enabled: true,
