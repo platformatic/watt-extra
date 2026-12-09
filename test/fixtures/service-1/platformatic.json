@@ -17,6 +17,9 @@
     "verticalScaler": {
       "enabled": true,
       "maxWorkers": 1
+    },
+    "metrics": {
+      "resetHttpMetrics": false
     }
   },
   "watch": true
