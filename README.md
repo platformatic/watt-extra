@@ -76,6 +76,7 @@ The extension loads `@platformatic/wattpm-pprof-capture` for worker profiling.
 Listener-specific settings belong to capability
 configuration: the extension applies proxy/HTTPS patches to listening Service,
 Gateway and DB applications. Configure Next.js listener settings in the application.
+Next.js owns its `trailingSlash` setting independently of whether it listens on a port.
 
 Watt-Extra no longer overrides application ports with `PLT_APP_PORT`. Configure
 `server.port` in each application's `watt.config.js`. To keep using the port supplied

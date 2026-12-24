@@ -166,6 +166,33 @@ test('v4 preserves a hardcoded Service port when PLT_APP_PORT is set', async t =
   assert.deepEqual(runtime.patches.get('api'), [{ op: 'add', path: '/server/trustProxy', value: true }])
 })
 
+test('listening Next.js applications retain their trailingSlash settings', async t => {
+  const config = { applications: [] }
+  await configure(config, {
+    root,
+    options: { env: { PLT_ICC_URL: '', PLT_LOG_LEVEL: 'silent' } }
+  })
+
+  for (const port of [0, 3000]) {
+    for (const trailingSlash of [false, true, undefined]) {
+      config.applications.push({
+        id: `next-${port}-${trailingSlash}`,
+        type: '@platformatic/next',
+        path: root,
+        resolvedConfig: {
+          server: { port },
+          next: trailingSlash === undefined ? {} : { trailingSlash }
+        }
+      })
+    }
+  }
+
+  const runtime = new ExtensionRuntime(config)
+  const extension = await setup({ runtime, logger })
+  t.after(() => extension.close())
+  assert.equal(runtime.patches.size, 0)
+})
+
 for (const listenerCount of [1, 2]) {
   test(`published Watt preserves configured ports with ${listenerCount} listening applications`, async t => {
     const applicationPath = join(root, 'test/fixtures/extension-service')
