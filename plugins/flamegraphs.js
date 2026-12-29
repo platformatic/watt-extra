@@ -383,7 +383,8 @@ async function flamegraphs (app, _opts) {
         profile = {
           type: profileType,
           data: null,
-          timestamp: null,
+          startedAt: null,
+          endedAt: null,
           flamegraphId: null,
           waitingAlerts: []
         }
@@ -397,7 +398,12 @@ async function flamegraphs (app, _opts) {
         }
 
         profile.data = result.data
-        profile.timestamp = result.timestamp
+        // The window ends at the runtime's timestamp: its start is exact for CPU, the earliest
+        // possible for heap
+        if (result.timestamp) {
+          profile.startedAt = result.timestamp - durationMillis
+          profile.endedAt = result.timestamp
+        }
       }
 
       if (profile.flamegraphId === null || !alertId) {
@@ -407,7 +413,9 @@ async function flamegraphs (app, _opts) {
             serviceId,
             profile.data,
             profileType,
-            alertId
+            alertId,
+            profile.startedAt,
+            profile.endedAt
           )
           profile.flamegraphId = flamegraph.id
         } catch (err) {
@@ -426,6 +434,8 @@ async function flamegraphs (app, _opts) {
           profile.flamegraphId,
           profile.data,
           profile.type,
+          profile.startedAt,
+          profile.endedAt,
           waitingAlerts
         )
       }
@@ -485,7 +495,17 @@ async function flamegraphs (app, _opts) {
     }
   }
 
-  async function sendServiceFlamegraph (scalerUrl, serviceId, profile, profileType, alertId) {
+  // profileStartedAt, profileEndedAt: the profile's window in ms (the end: CPU, its window's end;
+  // heap, when it was taken), null when unknown
+  async function sendServiceFlamegraph (
+    scalerUrl,
+    serviceId,
+    profile,
+    profileType,
+    alertId,
+    profileStartedAt,
+    profileEndedAt
+  ) {
     const podId = app.instanceId
     const url = `${scalerUrl}/pods/${podId}/services/${serviceId}/flamegraph`
     app.log.info({ serviceId, podId, profileType }, 'Sending flamegraph')
@@ -493,6 +513,12 @@ async function flamegraphs (app, _opts) {
     const query = { profileType }
     if (alertId) {
       query.alertId = alertId
+    }
+    if (profileStartedAt) {
+      query.profileStartedAt = profileStartedAt
+    }
+    if (profileEndedAt) {
+      query.profileEndedAt = profileEndedAt
     }
 
     const authHeaders = await app.getAuthorizationHeaders()
@@ -524,6 +550,8 @@ async function flamegraphs (app, _opts) {
     flamegraphId,
     profile,
     profileType,
+    profileStartedAt,
+    profileEndedAt,
     alertIds
   ) {
     try {
@@ -547,7 +575,9 @@ async function flamegraphs (app, _opts) {
         serviceId,
         profile,
         profileType,
-        alertId
+        alertId,
+        profileStartedAt,
+        profileEndedAt
       )
       promises.push(promise)
     }
@@ -799,8 +829,8 @@ async function flamegraphs (app, _opts) {
     const now = Date.now()
 
     for (const profileKey of Object.keys(profilesByWorkerId)) {
-      const timestamp = profilesByWorkerId[profileKey]?.timestamp
-      if (timestamp && now - timestamp > durationMillis) {
+      const profileEndedAt = profilesByWorkerId[profileKey]?.endedAt
+      if (profileEndedAt && now - profileEndedAt > durationMillis) {
         delete profilesByWorkerId[profileKey]
       }
     }

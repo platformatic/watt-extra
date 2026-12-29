@@ -1127,6 +1127,43 @@ test('sendFlamegraphs should include alertId in query params when provided', asy
   }
 })
 
+test('sendFlamegraphs should send the profile start and end', async (t) => {
+  setUpEnvironment()
+
+  const uploadedRequests = []
+  const profileTimestamp = Date.now() - 5000
+
+  const app = createMockApp(port + 21)
+
+  app.watt.runtime.getApplicationLastProfile = async () => {
+    return { profile: new Uint8Array([1, 2, 3]), timestamp: profileTimestamp, preserved: false }
+  }
+
+  const { createServer } = await import('node:http')
+  const server = createServer((req, res) => {
+    req.resume()
+    req.on('end', () => {
+      uploadedRequests.push({ url: req.url })
+      res.writeHead(200)
+      res.end()
+    })
+  })
+
+  await new Promise(resolve => server.listen(port + 21, resolve))
+  t.after(() => server.close())
+
+  await flamegraphsPlugin(app)
+  await app.sendFlamegraphs()
+
+  equal(uploadedRequests.length, 2, 'Should upload flamegraphs for both services')
+  // The window is PLT_FLAMEGRAPHS_INTERVAL_SEC long (1 s in the mock app), ending at the timestamp
+  const profileStartTs = profileTimestamp - 1000
+  for (const req of uploadedRequests) {
+    ok(req.url.includes(`profileStartedAt=${profileStartTs}`), 'URL should include the start')
+    ok(req.url.includes(`profileEndedAt=${profileTimestamp}`), 'URL should include the end')
+  }
+})
+
 test('sendFlamegraphs should log warn when worker is blocked and no preserved profile exists', async (t) => {
   setUpEnvironment()
 
